@@ -7,3 +7,7 @@
 3. ฟังพร้อมกันหรือฟังคอรัสอย่างเดียว ดูโน้ตที่ต้องร้อง และโหลดเป็น WAV
 
 เทคนิค: จับโน้ตด้วย YIN, หาโน้ตคอรัสตามสเกล (diatonic), แปลงเสียงด้วย TD-PSOLA (รักษาโทนเสียงคน) ใน Web Worker
+
+## แยกเสียงร้องด้วย AI
+ใช้ HTDemucs (Meta, MIT) ที่ export เป็น ONNX (~172 MB, โหลดจาก Hugging Face ครั้งแรกแล้วเก็บใน cache) รันด้วย ONNX Runtime Web (WebGPU ถ้ามี ไม่งั้น WASM)
+โค้ดส่วน pre/post-processing มาจาก `demucs-web` (MIT) อยู่ใน `vendor/demucs-web/`

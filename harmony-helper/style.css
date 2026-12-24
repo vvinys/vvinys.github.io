@@ -76,3 +76,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .nl-notes { display: flex; flex-wrap: wrap; gap: 4px; }
 .nl-notes span { background: var(--field); border-radius: 6px; padding: 1px 5px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
 .foot { text-align: center; color: var(--muted); font-size: 11px; padding: 2px 16px 14px; }
+
+/* waveform + section select */
+.wavebox { margin-top: 10px; display: grid; gap: 8px; }
+.wavebox[hidden] { display: none; }
+#wave { width: 100%; height: 64px; display: block; border-radius: 10px; background: #11132a; border: 1px solid var(--line); touch-action: none; cursor: crosshair; }
+.waverow { display: flex; gap: 8px; align-items: center; }
+.selinfo { font-size: 12px; color: var(--muted); flex: 1; }
+.go { background: linear-gradient(135deg, #7c8cff, #b07cff); border: none; font-weight: 600; padding: 11px; }
+.go:disabled { opacity: .5; }

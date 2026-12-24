@@ -9,7 +9,8 @@
 
   let ctx = null, lead = null, analysis = null, harm = [], playing = null, renderId = 0, cursor = 0;
   let style = 'voice', impulse = null, nodes = null;
-  const worker = new Worker('worker.js?v=2');
+  const worker = new Worker('worker.js?v=3');
+  let sepWorker = null, full = null, sel = { a: 0, b: 0 }, srcKind = 'file', selPlay = null;
 
   function audioCtx() {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -68,7 +69,7 @@
       rec = null; $('btnRecord').classList.remove('on'); $('recLabel').textContent = 'อัดใหม่';
       setSession('playback');
       const blob = new Blob(chunks, { type: mr.mimeType || mimeType || 'audio/mp4' });
-      await loadArrayBuffer(await blob.arrayBuffer(), 'เสียงที่อัด', false);
+      await loadArrayBuffer(await blob.arrayBuffer(), 'เสียงที่อัด', false, 'mic');
     };
     mr.start(250); rec = mr;
     $('btnRecord').classList.add('on'); $('recLabel').textContent = 'หยุด 0:00';
@@ -85,7 +86,7 @@
     status(isVideo ? 'กำลังดึงเสียงจากคลิป…' : 'กำลังเปิดไฟล์…');
     let ab;
     try { ab = await f.arrayBuffer(); } catch (err) { status('เปิดไฟล์นี้ไม่ได้', 'err'); return; }
-    await loadArrayBuffer(ab, f.name, isVideo);
+    await loadArrayBuffer(ab, f.name, isVideo, isVideo ? 'video' : 'file');
   });
 
   function decode(ab) {
@@ -93,7 +94,7 @@
     return new Promise((res, rej) => { const p = c.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
   }
 
-  async function loadArrayBuffer(ab, name, isVideo) {
+  async function loadArrayBuffer(ab, name, isVideo, kind) {
     let buf;
     try { buf = await decode(ab); }
     catch (e) {
@@ -102,36 +103,182 @@
         : 'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ .m4a .mp3 หรือ .wav', 'err');
       return;
     }
-    const fs = buf.sampleRate, len = Math.min(buf.length, Math.floor(MAX_SEC * fs));
-    const nCh = Math.min(2, buf.numberOfChannels);
-    const chans = [];
+    const fs = buf.sampleRate, nCh = Math.min(2, buf.numberOfChannels);
     let peak = 0;
-    for (let c = 0; c < nCh; c++) {
-      const d = buf.getChannelData(c).slice(0, len);
-      for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(d[i]));
-      chans.push(d);
-    }
+    for (let c = 0; c < nCh; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i])); }
     if (peak < 1e-4) { status('ไฟล์นี้ไม่มีเสียง', 'err'); return; }
-    const g = 0.9 / peak;
-    chans.forEach((d) => { for (let i = 0; i < len; i++) d[i] *= g; });
-    lead = ctx.createBuffer(nCh, len, fs);
-    chans.forEach((d, c) => lead.getChannelData(c).set(d));
+    full = ctx.createBuffer(nCh, buf.length, fs);
+    for (let c = 0; c < nCh; c++) { const d = buf.getChannelData(c), o = full.getChannelData(c), g = 0.9 / peak; for (let i = 0; i < d.length; i++) o[i] = d[i] * g; }
+    srcKind = kind;
+    stopSel();
+    harm = []; analysis = null; renderId++; cursor = 0; lead = null;
+    enable('cardPlay', false); enable('cardSettings', false);
+    $('rollEmpty').style.display = 'grid';
+    const dur = full.duration;
+    sel = { a: 0, b: dur <= 45 ? dur : 30 };
+    $('optAI').checked = kind !== 'mic';
+    $('waveBox').hidden = false;
+    drawWave();
+    if (kind === 'mic' && dur <= MAX_SEC) { sel.b = dur; drawWave(); start(); }
+    else status(`${name} · ${fmt(dur)} · ลากบนคลื่นเสียงเพื่อเลือกท่อน แล้วกด "เริ่มทำคอรัสท่อนนี้"`);
+  }
+
+  // ---------- waveform + selection ----------
+  let peaks = null;
+  function drawWave() {
+    if (!full) return;
+    const cv = $('wave'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 300, H = 64;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); peaks = null; }
+    if (!peaks || peaks.length !== W) {
+      peaks = new Float32Array(W);
+      const d0 = full.getChannelData(0), d1 = full.numberOfChannels > 1 ? full.getChannelData(1) : d0, per = full.length / W;
+      for (let x = 0; x < W; x++) {
+        let m = 0; const a = Math.floor(x * per), b = Math.min(full.length, Math.floor((x + 1) * per));
+        for (let i = a; i < b; i += 4) m = Math.max(m, Math.abs(d0[i]), Math.abs(d1[i]));
+        peaks[x] = m;
+      }
+    }
+    const g = cv.getContext('2d'), dur = full.duration;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const xa = sel.a / dur * W, xb = sel.b / dur * W;
+    g.fillStyle = 'rgba(124,140,255,.18)'; g.fillRect(xa, 0, xb - xa, H);
+    for (let x = 0; x < W; x++) {
+      const h = Math.max(1, peaks[x] * (H / 2 - 3));
+      g.fillStyle = x >= xa && x <= xb ? '#9aa6ff' : 'rgba(255,255,255,.28)';
+      g.fillRect(x, H / 2 - h, 1, 2 * h);
+    }
+    g.fillStyle = '#b8c0ff'; g.fillRect(xa - 1, 0, 2, H); g.fillRect(xb - 1, 0, 2, H);
+    g.fillRect(xa - 4, H / 2 - 9, 8, 18); g.fillRect(xb - 4, H / 2 - 9, 8, 18);
+    if (selPlay) {
+      const t = selPlay.a + (ctx.currentTime - selPlay.t0);
+      g.fillStyle = '#fff'; g.fillRect(t / dur * W - 1, 0, 2, H);
+    }
+    const len = sel.b - sel.a;
+    $('selInfo').textContent = `${fmt(sel.a)}–${fmt(sel.b)} (${Math.round(len)} วิ)`;
+    const aiTooLong = $('optAI').checked && len > 120;
+    $('btnStart').disabled = len < 1 || len > MAX_SEC || aiTooLong;
+    $('btnStart').textContent = aiTooLong ? 'แยกด้วย AI ได้ทีละไม่เกิน 2 นาที' : len > MAX_SEC ? 'เลือกไม่เกิน 3 นาที' : 'เริ่มทำคอรัสท่อนนี้';
+  }
+  (() => {
+    const cv = $('wave');
+    let mode = null, anchor = 0;
+    const tAt = (e) => { const r = cv.getBoundingClientRect(); return Math.min(full.duration, Math.max(0, (e.clientX - r.left) / r.width * full.duration)); };
+    cv.addEventListener('pointerdown', (e) => {
+      if (!full) return;
+      cv.setPointerCapture(e.pointerId);
+      const t = tAt(e), r = cv.getBoundingClientRect(), px = (x) => x / full.duration * r.width;
+      const dA = Math.abs(px(t) - px(sel.a)), dB = Math.abs(px(t) - px(sel.b));
+      if (Math.min(dA, dB) < 16) mode = dA < dB ? 'a' : 'b';
+      else { mode = 'new'; anchor = t; sel = { a: t, b: t }; }
+      drawWave();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!mode) return;
+      const t = tAt(e);
+      if (mode === 'a') sel.a = Math.min(t, sel.b - 0.2);
+      else if (mode === 'b') sel.b = Math.max(t, sel.a + 0.2);
+      else sel = { a: Math.min(anchor, t), b: Math.max(anchor, t) };
+      drawWave();
+    });
+    const up = () => {
+      if (mode === 'new' && sel.b - sel.a < 0.3) sel = { a: sel.a, b: Math.min(full.duration, sel.a + 20) };
+      mode = null; drawWave();
+    };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    window.addEventListener('resize', () => { peaks = null; drawWave(); });
+  })();
+  $('btnSelAll').addEventListener('click', () => { if (!full) return; sel = { a: 0, b: Math.min(full.duration, MAX_SEC) }; drawWave(); });
+  $('optAI').addEventListener('change', drawWave);
+  function stopSel() { if (selPlay) { try { selPlay.src.stop(); } catch (e) { /* */ } selPlay = null; $('btnSelPlay').textContent = '▶ ฟังท่อนนี้'; drawWave(); } }
+  $('btnSelPlay').addEventListener('click', () => {
+    if (selPlay) { stopSel(); return; }
+    if (!full) return;
+    stop();
+    const c = audioCtx(), src = c.createBufferSource();
+    src.buffer = full; src.connect(c.destination);
+    const t0 = c.currentTime + 0.03;
+    src.start(t0, sel.a, sel.b - sel.a);
+    selPlay = { src, a: sel.a, t0 };
+    src.onended = () => { if (selPlay && selPlay.src === src) stopSel(); };
+    $('btnSelPlay').textContent = '■ หยุด';
+    const loop = () => { if (selPlay && selPlay.src === src) { drawWave(); requestAnimationFrame(loop); } };
+    loop();
+  });
+  $('btnStart').addEventListener('click', () => { audioCtx(); start(); });
+
+  function sliceSel() {
+    const fs = full.sampleRate, a = Math.floor(sel.a * fs), b = Math.min(full.length, Math.floor(sel.b * fs));
+    const out = ctx.createBuffer(full.numberOfChannels, b - a, fs);
+    for (let c = 0; c < full.numberOfChannels; c++) out.getChannelData(c).set(full.getChannelData(c).subarray(a, b));
+    return out;
+  }
+  function start() {
+    if (!full) return;
+    stopSel(); stop();
+    lead = sliceSel();
     harm = []; analysis = null; renderId++; cursor = 0;
     enable('cardPlay', false); enable('cardSettings', false);
     $('rollEmpty').style.display = 'grid';
-    const cut = buf.length > len ? ' (ใช้ 3 นาทีแรก)' : '';
-    status(`${name} · ${fmt(len / fs)}${cut} · กำลังฟังโน้ต…`);
-    worker.postMessage({ type: 'analyze', channels: chans.map((d) => d.slice()), sampleRate: fs });
+    $('btnStart').disabled = true;
+    const chans = [];
+    for (let c = 0; c < lead.numberOfChannels; c++) chans.push(lead.getChannelData(c).slice());
+    if ($('optAI').checked) separate(chans, lead.sampleRate);
+    else analyze(chans, lead.sampleRate, false);
+  }
+  function analyze(chans, fs, separated) {
+    status('กำลังฟังโน้ต…');
+    worker.postMessage({ type: 'analyze', channels: chans, sampleRate: fs, separated });
+  }
+
+  // ---------- AI vocal separation ----------
+  let sepId = 0;
+  function separate(chans, fs) {
+    const myId = ++sepId;
+    if (!sepWorker) {
+      try { sepWorker = new Worker('sep-worker.js?v=1', { type: 'module' }); }
+      catch (e) { fallback(chans, fs, 'เบราว์เซอร์นี้รัน AI ไม่ได้'); return; }
+    }
+    const SR = 44100;
+    const L = DSP.resample(chans[0], fs, SR), R = chans[1] ? DSP.resample(chans[1], fs, SR) : L.slice();
+    status('กำลังเตรียม AI แยกเสียงร้อง…');
+    sepWorker.onmessage = (e) => {
+      const m = e.data;
+      if (myId !== sepId) return;
+      if (m.type === 'progress') {
+        if (m.phase === 'download') status(`กำลังโหลดโมเดล AI ${Math.round(m.got / 1e6)}/${Math.round(m.total / 1e6)} MB (ครั้งแรกครั้งเดียว)`);
+        else if (m.phase === 'cached' || m.phase === 'init') status('กำลังเปิดโมเดล AI…');
+        else if (m.phase === 'run') status(`AI กำลังแยกเสียงร้อง ${m.done}/${m.total}${m.backend === 'wasm' ? ' (เครื่องนี้ไม่มี WebGPU อาจช้าหน่อย)' : ''}`);
+      } else if (m.type === 'separated') {
+        let vl = m.left, vr = m.right;
+        if (fs !== SR) { vl = DSP.resample(vl, SR, fs); vr = DSP.resample(vr, SR, fs); }
+        const n = chans[0].length;
+        const fit = (v) => { const o = new Float32Array(n); o.set(v.subarray(0, n)); return o; };
+        vocal = [fit(vl), fit(vr)];
+        analyze([vocal[0].slice(), vocal[1].slice()], fs, true);
+      } else if (m.type === 'error') {
+        fallback(chans, fs, m.text);
+      }
+    };
+    sepWorker.onerror = (e) => { if (myId === sepId) fallback(chans, fs, (e && e.message) || 'โหลด AI ไม่ได้'); };
+    sepWorker.postMessage({ type: 'separate', id: myId, left: L, right: R }, [L.buffer, R.buffer]);
+  }
+  let vocal = null;
+  function fallback(chans, fs, why) {
+    sepId++;
+    if (sepWorker) { sepWorker.terminate(); sepWorker = null; }
+    status('ใช้ AI ไม่ได้ (' + why + ') เลยแยกเสียงแบบเบาแทน…', 'err');
+    setTimeout(() => analyze(chans, fs, false), 50);
   }
 
   // ---------- worker ----------
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === 'progress') status(m.text);
-    else if (m.type === 'error') status('มีปัญหา: ' + m.text, 'err');
+    else if (m.type === 'error') { status('มีปัญหา: ' + m.text, 'err'); drawWave(); }
     else if (m.type === 'analyzed') {
       analysis = m;
-      if (m.voicedFrames < 20) { status('ไม่เจอเสียงร้องที่ชัดพอ ลองอัดใกล้ไมค์ขึ้น หรือร้องดังขึ้นอีกนิด', 'err'); return; }
+      drawWave();
+      if (m.voicedFrames < 20) { drawWave(); status('ไม่เจอเสียงร้องที่ชัดพอ ลองอัดใกล้ไมค์ขึ้น หรือร้องดังขึ้นอีกนิด', 'err'); return; }
       $('optMusic').checked = m.music;
       $('musicNote').textContent = m.music ? 'เจอเสียงดนตรีปน เลยเปิดให้อัตโนมัติ' : 'ใช้เมื่อมีกีตาร์หรือเพลงปนอยู่';
       const best = m.keys[0];
@@ -147,7 +294,7 @@
         return { voice: o.voice, buffer: b, notes: o.notes };
       });
       const n = analysis.notes.filter((x) => x.end - x.start >= 8).length;
-      status(`พร้อมแล้ว · เจอ ${n} โน้ต${analysis.music ? ' · มีดนตรีปน' : ''} · กด ▶ ฟังได้เลย`, 'ok');
+      status(`พร้อมแล้ว · เจอ ${n} โน้ต${analysis.separated ? ' · แยกเสียงร้องด้วย AI' : analysis.music ? ' · มีดนตรีปน' : ''} · กด ▶ ฟังได้เลย`, 'ok');
       enable('cardPlay', true);
       $('rollEmpty').style.display = 'none';
       $('tDur').textContent = fmt(lead.duration);

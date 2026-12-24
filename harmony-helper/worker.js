@@ -1,5 +1,5 @@
 /* Runs the heavy DSP off the main thread. */
-importScripts('dsp.js?v=2');
+importScripts('dsp.js?v=3');
 
 let st = null;
 
@@ -9,7 +9,9 @@ self.onmessage = (e) => {
     if (msg.type === 'analyze') {
       const ch = msg.channels, fs = msg.sampleRate;
       let src, stereoCenter = false;
-      if (ch.length > 1 && DSP.channelsDiffer(ch[0], ch[1])) {
+      if (msg.separated) {
+        src = ch.length > 1 ? ch[0].map((v, i) => 0.5 * (v + ch[1][i])) : ch[0];
+      } else if (ch.length > 1 && DSP.channelsDiffer(ch[0], ch[1])) {
         self.postMessage({ type: 'progress', text: 'กำลังแยกเสียงร้องออกจากดนตรี…' });
         src = DSP.centerExtract(ch[0], ch[1], fs);
         stereoCenter = true;
@@ -22,13 +24,13 @@ self.onmessage = (e) => {
       const seg = DSP.segmentNotes(pitch);
       self.postMessage({ type: 'progress', text: 'กำลังเก็บเฉพาะเสียงร้อง…' });
       const iso = DSP.isolateVocal(src, fs, pitch, tr.hop);
-      const music = stereoCenter || iso.removed > 0.18;
+      const music = msg.separated ? false : (stereoCenter || iso.removed > 0.18);
       st = { fs, src, iso: iso.y, pitch, seg, hop: tr.hop, marks: {}, env: {} };
       self.postMessage({
         type: 'analyzed', hop: tr.hop, pitch, notes: seg.notes,
         keys: DSP.detectKey(seg.noteFrames).slice(0, 3),
         voicedFrames: seg.noteFrames.reduce((a, v) => a + (v >= 0 ? 1 : 0), 0),
-        music, stereoCenter,
+        music, stereoCenter, separated: !!msg.separated,
       });
     } else if (msg.type === 'render') {
       if (!st) throw new Error('ยังไม่ได้วิเคราะห์เสียง');
