@@ -1,5 +1,5 @@
 /* Runs the heavy DSP off the main thread. */
-importScripts('dsp.js?v=4');
+importScripts('dsp.js?v=5');
 
 let st = null;
 
@@ -42,7 +42,7 @@ self.onmessage = (e) => {
       const detunes = [0.08, -0.07, 0.1, -0.09, 0.06], delays = [16, 24, 20, 28, 12];
       const out = voices.map((v, i) => {
         self.postMessage({ type: 'progress', text: 'กำลังสร้างเสียงคอรัส ' + DSP.VOICES[v].label + '…' });
-        const shift = DSP.shiftCurve(st.seg.noteFrames, tonic, mode, v, { detune: natural && style === 'voice' ? detunes[i % 5] : 0 });
+        const shift = DSP.harmonyShift(st.pitch, st.seg.noteFrames, tonic, mode, v, { detune: natural && style === 'voice' ? detunes[i % 5] : 0 });
         const y = style === 'guide'
           ? DSP.synthGuide(x.length, st.fs, st.pitch, shift, st.env[key], st.hop)
           : DSP.psola(x, st.fs, st.marks[key], shift, st.hop, {

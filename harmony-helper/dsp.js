@@ -150,7 +150,7 @@
     let y = resample(x, fs, AFS);
     y = biquad(y, AFS, 60, 'high', 1);
     y = biquad(y, AFS, 2000, 'low', 1);
-    const W = 512, tauMin = Math.floor(AFS / fmax), tauMax = Math.ceil(AFS / fmin), span = W + tauMax;
+    const W = opts.W || 384, tauMin = Math.floor(AFS / fmax), tauMax = Math.ceil(AFS / fmin), span = W + tauMax;
     const nF = Math.max(0, Math.floor(y.length / (AFS * hop)));
     const K = 5;
     const candM = new Float32Array(nF * K).fill(NaN), candC = new Float32Array(nF * K).fill(9);
@@ -158,7 +158,8 @@
     const d = new Float32Array(tauMax + 2);
     for (let f = 0; f < nF; f++) {
       const c = Math.round(f * AFS * hop);
-      const s = Math.min(Math.max(0, c - (span >> 1)), Math.max(0, y.length - span));
+      // centre the analysis window on the frame time (the lagged copy reaches ~tau to the right)
+      const s = Math.min(Math.max(0, c - (W >> 1) - 48), Math.max(0, y.length - span));
       if (s + span > y.length) continue;
       let e = 0;
       for (let j = 0; j < W; j++) e += y[s + j] * y[s + j];
@@ -241,8 +242,8 @@
     for (let i = 0; i < n; i++) {
       if (isNaN(midiIn[i])) continue;
       const w = [];
-      for (let k = i - 2; k <= i + 2; k++) if (k >= 0 && k < n && !isNaN(midiIn[k])) w.push(midiIn[k]);
-      out[i] = median(w);
+      for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k < n && !isNaN(midiIn[k])) w.push(midiIn[k]);
+      out[i] = w.length === 2 ? midiIn[i] : median(w);
     }
     // bridge gaps up to 120 ms when pitch on both sides is close and there is still sound
     for (let i = 1; i < n; i++) {
@@ -273,7 +274,7 @@
 
   /** Notes from a vibrato-flattened curve with hysteresis; very short notes merge into a neighbour. */
   function segmentNotes(midi) {
-    const n = midi.length, nf = new Int16Array(n).fill(-1), HOLD = 5, R = 6;
+    const n = midi.length, nf = new Int16Array(n).fill(-1), HOLD = 4, R = 5;
     const sm = new Float32Array(n).fill(NaN);
     for (let i = 0; i < n; i++) {
       if (isNaN(midi[i])) continue;
@@ -318,7 +319,7 @@
     for (let pass = 0; pass < 2; pass++) {
       for (let q = 0; q < notes.length; q++) {
         const nt = notes[q];
-        if (nt.end - nt.start >= 7) continue;
+        if (nt.end - nt.start >= 6) continue;
         const pv = q > 0 && notes[q - 1].end === nt.start ? notes[q - 1] : null;
         const nx = q + 1 < notes.length && notes[q + 1].start === nt.end ? notes[q + 1] : null;
         let to = null;
@@ -401,6 +402,62 @@
       let s = 0, c = 0;
       for (let k = -G; k <= G; k++) { const j = i + k; if (j >= 0 && j < n) { s += raw[j] * w[k + G]; c += w[k + G]; } }
       out[i] = s / c + (opts.detune || 0);
+    }
+    return out;
+  }
+
+  // continuous scale-degree mapping (used so the harmony glides along runs and ornaments)
+  function degreePos(m, tonic, scale) {
+    const rel = m - tonic, oct = Math.floor(rel / 12), pc = rel - oct * 12;
+    let i = 6;
+    for (let k = 0; k < 7; k++) { const hi = k < 6 ? scale[k + 1] : 12; if (pc >= scale[k] && pc < hi) { i = k; break; } }
+    const hi = i < 6 ? scale[i + 1] : 12;
+    return oct * 7 + i + (pc - scale[i]) / (hi - scale[i]);
+  }
+  function degreeMidi(d, tonic, scale) {
+    const oct = Math.floor(d / 7), r = d - oct * 7, i = Math.floor(r), f = r - i;
+    const hi = i < 6 ? scale[i + 1] : 12;
+    return tonic + oct * 12 + scale[i] + f * (hi - scale[i]);
+  }
+  function windowMedian(a, i, R) {
+    const w = [];
+    for (let k = i - R; k <= i + R; k++) if (k >= 0 && k < a.length && !isNaN(a[k])) w.push(a[k]);
+    return w.length ? median(w) : NaN;
+  }
+  /** Per-frame harmony shift (semitones) that follows fast runs continuously and locks to exact
+   *  diatonic intervals on held notes. pitch = cleaned lead pitch (MIDI, NaN = unvoiced). */
+  function harmonyShift(pitch, noteFrames, tonic, mode, voiceKey, opts = {}) {
+    const n = pitch.length, v = VOICES[voiceKey], scale = SCALES[mode];
+    const out = new Float32Array(n);
+    if (v.fixed !== undefined) { out.fill(v.fixed + (opts.detune || 0)); return out; }
+    const raw = new Float32Array(n).fill(NaN);
+    // wide median ignores short ornaments (flicks, throat turns) but follows real note changes
+    const mw = new Float32Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) if (!isNaN(pitch[i])) mw[i] = windowMedian(pitch, i, 4);
+    const mv = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (isNaN(mw[i])) continue;
+      const a = !isNaN(mw[i - 3]) ? mw[i - 3] : mw[i], b = !isNaN(mw[i + 3]) ? mw[i + 3] : mw[i];
+      mv[i] = Math.min(1, Math.max(0, (Math.abs(b - a) - 0.4) / 0.4));
+    }
+    let R = NaN;
+    for (let i = 0; i < n; i++) {
+      if (isNaN(pitch[i])) { R = NaN; continue; }
+      let w = 0;
+      for (let k = i - 2; k <= i + 2; k++) if (k >= 0 && k < n) w = Math.max(w, mv[k]);
+      if (isNaN(R) || Math.abs(mw[i] - R) > 0.6) R = Math.round(mw[i]);
+      const S = harmonyNote(R, tonic, mode, voiceKey) - R; // held note / ornament: exact interval, moves in parallel
+      const mn = windowMedian(pitch, i, 1);
+      const C = degreeMidi(degreePos(mn, tonic, scale) + v.steps, tonic, scale) - mn; // runs: follow the scale continuously
+      raw[i] = (1 - w) * S + w * C;
+    }
+    // hold through gaps, then a light 3-frame smoothing
+    let last = NaN, first = NaN;
+    for (let i = 0; i < n; i++) if (!isNaN(raw[i])) { first = raw[i]; break; }
+    for (let i = 0; i < n; i++) { if (!isNaN(raw[i])) last = raw[i]; else raw[i] = isNaN(last) ? (isNaN(first) ? 0 : first) : last; }
+    for (let i = 0; i < n; i++) {
+      const a = raw[Math.max(0, i - 1)], b = raw[i], c = raw[Math.min(n - 1, i + 1)];
+      out[i] = 0.25 * a + 0.5 * b + 0.25 * c + (opts.detune || 0);
     }
     return out;
   }
@@ -593,7 +650,7 @@
   const DSP = {
     NOTE_SHARP, NOTE_FLAT, SCALES, VOICES, usesFlats, noteName, pcName, hzToMidi, midiToHz,
     resample, fft, centerExtract, channelsDiffer, trackPitch, cleanTrack, segmentNotes, smoothPitch, detectKey,
-    harmonyNote, shiftCurve, isolateVocal, pitchMarks, psola, frameEnvelope, synthGuide, encodeWav,
+    harmonyNote, shiftCurve, harmonyShift, isolateVocal, pitchMarks, psola, frameEnvelope, synthGuide, encodeWav,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = DSP;
   else root.DSP = DSP;

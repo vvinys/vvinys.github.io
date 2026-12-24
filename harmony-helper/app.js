@@ -9,7 +9,7 @@
 
   let ctx = null, lead = null, analysis = null, harm = [], playing = null, renderId = 0, cursor = 0;
   let style = 'voice', impulse = null, nodes = null;
-  const worker = new Worker('worker.js?v=4');
+  const worker = new Worker('worker.js?v=5');
   let sepWorker = null, vocalBuf = null, vocalOnly = false, full = null, sel = { a: 0, b: 0 }, srcKind = 'file', selPlay = null;
 
   function audioCtx() {
