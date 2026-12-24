@@ -213,7 +213,7 @@
           if (pc === Infinity) continue;
           let t;
           if (s === 0 && p === 0) t = 0;
-          else if (s === 0 || p === 0) t = 0.45;
+          else if (s === 0 || p === 0) t = 0.6;
           else {
             const dm = Math.abs(candM[f * K + s - 1] - candM[(f - 1) * K + p - 1]);
             t = dm < 0.5 ? dm * 0.1 : 0.05 + Math.min(dm, 14) * 0.07;
@@ -249,10 +249,10 @@
       if (!isNaN(out[i]) || isNaN(out[i - 1])) continue;
       let j = i;
       while (j < n && isNaN(out[j])) j++;
-      if (j < n && j - i <= 12 && Math.abs(out[j] - out[i - 1]) < 3) {
+      if (j < n && j - i <= 20 && Math.abs(out[j] - out[i - 1]) < 2.5) {
         let loud = true;
         if (rms) for (let k = i; k < j; k++) if (rms[k] < gate * 0.7) { loud = false; break; }
-        if (loud || j - i <= 4) for (let k = i; k < j; k++) out[k] = out[i - 1] + (out[j] - out[i - 1]) * (k - i + 1) / (j - i + 1);
+        if ((loud && (j - i <= 12 || Math.abs(out[j] - out[i - 1]) < 1.2)) || j - i <= 4) for (let k = i; k < j; k++) out[k] = out[i - 1] + (out[j] - out[i - 1]) * (k - i + 1) / (j - i + 1);
       }
       i = j;
     }
@@ -271,19 +271,27 @@
     return out;
   }
 
+  /** Notes from a vibrato-flattened curve with hysteresis; very short notes merge into a neighbour. */
   function segmentNotes(midi) {
-    const n = midi.length, nf = new Int16Array(n).fill(-1), HOLD = 5;
+    const n = midi.length, nf = new Int16Array(n).fill(-1), HOLD = 5, R = 6;
+    const sm = new Float32Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (isNaN(midi[i])) continue;
+      const w = [];
+      for (let k = i - R; k <= i + R; k++) if (k >= 0 && k < n && !isNaN(midi[k])) w.push(midi[k]);
+      sm[i] = median(w);
+    }
     let i = 0;
     while (i < n) {
-      if (isNaN(midi[i])) { i++; continue; }
+      if (isNaN(sm[i])) { i++; continue; }
       let j = i;
-      while (j < n && !isNaN(midi[j])) j++;
+      while (j < n && !isNaN(sm[j])) j++;
       const head = [];
-      for (let k = i; k < Math.min(j, i + 6); k++) head.push(midi[k]);
+      for (let k = i; k < Math.min(j, i + 8); k++) head.push(sm[k]);
       let cur = Math.round(median(head)), cand = null, count = 0;
       for (let k = i; k < j; k++) {
-        const r = Math.round(midi[k]);
-        if (Math.abs(midi[k] - cur) > 0.65 && r !== cur) {
+        const r = Math.round(sm[k]);
+        if (Math.abs(sm[k] - cur) > 0.6 && r !== cur) {
           if (r === cand) count++; else { cand = r; count = 1; }
           if (count >= HOLD) {
             cur = cand;
@@ -295,14 +303,44 @@
       }
       i = j;
     }
-    const notes = [];
-    for (let k = 0; k < n; k++) {
-      if (nf[k] < 0) continue;
-      const last = notes[notes.length - 1];
-      if (last && last.end === k && last.midi === nf[k]) last.end = k + 1;
-      else notes.push({ start: k, end: k + 1, midi: nf[k] });
+    const build = () => {
+      const notes = [];
+      for (let k = 0; k < n; k++) {
+        if (nf[k] < 0) continue;
+        const last = notes[notes.length - 1];
+        if (last && last.end === k && last.midi === nf[k]) last.end = k + 1;
+        else notes.push({ start: k, end: k + 1, midi: nf[k] });
+      }
+      return notes;
+    };
+    let notes = build();
+    // merge notes shorter than 70 ms into the closer-pitched touching neighbour
+    for (let pass = 0; pass < 2; pass++) {
+      for (let q = 0; q < notes.length; q++) {
+        const nt = notes[q];
+        if (nt.end - nt.start >= 7) continue;
+        const pv = q > 0 && notes[q - 1].end === nt.start ? notes[q - 1] : null;
+        const nx = q + 1 < notes.length && notes[q + 1].start === nt.end ? notes[q + 1] : null;
+        let to = null;
+        if (pv && nx) to = Math.abs(pv.midi - nt.midi) <= Math.abs(nx.midi - nt.midi) ? pv : nx;
+        else to = pv || nx;
+        if (to) for (let k = nt.start; k < nt.end; k++) nf[k] = to.midi;
+      }
+      notes = build();
     }
-    return { noteFrames: nf, notes };
+    return { noteFrames: nf, notes, smooth: sm };
+  }
+
+  /** Gentle smoothing of the pitch curve used for pitch marks (keeps vibrato). */
+  function smoothPitch(midi) {
+    const n = midi.length, out = new Float32Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (isNaN(midi[i])) continue;
+      let s = 0, c = 0;
+      for (let k = i - 2; k <= i + 2; k++) if (k >= 0 && k < n && !isNaN(midi[k])) { const w = 3 - Math.abs(k - i); s += midi[k] * w; c += w; }
+      out[i] = s / c;
+    }
+    return out;
   }
 
   function pearson(a, b) {
@@ -355,11 +393,13 @@
     let first = NaN;
     for (let i = 0; i < n; i++) if (!isNaN(raw[i])) { first = raw[i]; break; }
     for (let i = 0; i < n && isNaN(raw[i]); i++) raw[i] = isNaN(first) ? 0 : first;
-    const G = opts.glide === undefined ? 3 : opts.glide; // frames each side (~60 ms glide)
+    const G = opts.glide === undefined ? 4 : opts.glide; // frames each side (~80 ms portamento)
+    const w = [];
+    for (let k = -G; k <= G; k++) w.push(0.5 + 0.5 * Math.cos(Math.PI * k / (G + 1)));
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       let s = 0, c = 0;
-      for (let k = i - G; k <= i + G; k++) if (k >= 0 && k < n) { s += raw[k]; c++; }
+      for (let k = -G; k <= G; k++) { const j = i + k; if (j >= 0 && j < n) { s += raw[j] * w[k + G]; c += w[k + G]; } }
       out[i] = s / c + (opts.detune || 0);
     }
     return out;
@@ -424,10 +464,15 @@
         P = periodAt(m);
         const cand = m + P;
         if (cand >= runEnd) break;
-        const w = Math.max(1, Math.round(P * 0.2));
+        const w = Math.max(1, Math.round(P * 0.15)), L = Math.round(P * 0.5);
         let bi = Math.round(cand), bv = -Infinity;
-        for (let i = Math.max(m + Math.round(P * 0.6), Math.round(cand) - w); i <= Math.min(n - 1, Math.round(cand) + w); i++) {
-          const v = sign * x[i]; if (v > bv) { bv = v; bi = i; }
+        const lo = Math.max(m + Math.round(P * 0.7), Math.round(cand) - w), hi = Math.min(n - 1 - L, Math.round(cand) + w);
+        for (let i = lo; i <= hi; i++) {
+          // match the waveform around the previous mark (keeps marks on the same point of each cycle)
+          let c = 0;
+          for (let k = -L; k <= L; k += 2) { const a = m + k; if (a >= 0) c += x[a] * x[i + k]; }
+          c += 0.15 * sign * x[i] * Math.abs(x[m]) * L; // slight pull to the peak
+          if (c > bv) { bv = c; bi = i; }
         }
         m = bi;
         marks.push({ pos: m, P: periodAt(m), voiced: true });
@@ -443,16 +488,22 @@
     const delay = Math.round((opts.delayMs || 0) * fs / 1000);
     const y = new Float32Array(n), wsum = new Float32Array(n);
     if (!marks.length) return y;
+    // distance (in marks) to the edge of each voiced run, for soft onsets/offsets
+    const M = marks.length, edge = new Int16Array(M).fill(99);
+    for (let i = 0, run = 0; i < M; i++) { run = marks[i].voiced ? run + 1 : 0; edge[i] = Math.min(edge[i], run); }
+    for (let i = M - 1, run = 0; i >= 0; i--) { run = marks[i].voiced ? run + 1 : 0; edge[i] = Math.min(edge[i], run); }
+    const taper = [0, 0.45, 0.75, 0.92];
     let k = 0, t = marks[0].pos;
     while (t < n) {
-      while (k + 1 < marks.length && Math.abs(marks[k + 1].pos - t) <= Math.abs(marks[k].pos - t)) k++;
+      while (k + 1 < M && Math.abs(marks[k + 1].pos - t) <= Math.abs(marks[k].pos - t)) k++;
       const mk = marks[k], L = Math.max(2, Math.round(mk.P));
       let ratio = 1, gain = 1;
       if (mk.voiced) {
         const fi = Math.min(shift.length - 1, Math.max(0, Math.round(mk.pos / hopS)));
         ratio = Math.pow(2, shift[fi] / 12);
         if (ratio < 1) gain = Math.pow(ratio, -0.35);
-      } else gain = uGain;
+        if (edge[k] < taper.length) gain *= taper[edge[k]] + (1 - taper[edge[k]]) * uGain;
+      } else { gain = uGain; t = Math.max(t - mk.P, mk.pos); }
       const ti = Math.round(t) + delay;
       for (let i = -L; i <= L; i++) {
         const si = mk.pos + i, oi = ti + i;
@@ -460,7 +511,9 @@
         const w = 0.5 * (1 + Math.cos(Math.PI * i / L));
         y[oi] += x[si] * w * gain; wsum[oi] += w;
       }
-      t += mk.voiced ? mk.P / ratio : mk.P;
+      if (mk.voiced) t += mk.P / ratio;
+      else if (k + 1 < M) { k++; t = Math.max(t + 1, marks[k].voiced ? t + mk.P : marks[k].pos); }
+      else t += mk.P;
     }
     for (let i = 0; i < n; i++) if (wsum[i] > 1) y[i] /= wsum[i];
     return y;
@@ -539,7 +592,7 @@
 
   const DSP = {
     NOTE_SHARP, NOTE_FLAT, SCALES, VOICES, usesFlats, noteName, pcName, hzToMidi, midiToHz,
-    resample, fft, centerExtract, channelsDiffer, trackPitch, cleanTrack, segmentNotes, detectKey,
+    resample, fft, centerExtract, channelsDiffer, trackPitch, cleanTrack, segmentNotes, smoothPitch, detectKey,
     harmonyNote, shiftCurve, isolateVocal, pitchMarks, psola, frameEnvelope, synthGuide, encodeWav,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = DSP;

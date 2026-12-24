@@ -85,3 +85,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .selinfo { font-size: 12px; color: var(--muted); flex: 1; }
 .go { background: linear-gradient(135deg, #7c8cff, #b07cff); border: none; font-weight: 600; padding: 11px; }
 .go:disabled { opacity: .5; }
+
+.actions .wide { grid-column: 1 / -1; }
+.seg button[hidden], .actions button[hidden] { display: none; }

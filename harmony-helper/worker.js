@@ -1,5 +1,5 @@
 /* Runs the heavy DSP off the main thread. */
-importScripts('dsp.js?v=3');
+importScripts('dsp.js?v=4');
 
 let st = null;
 
@@ -37,7 +37,7 @@ self.onmessage = (e) => {
       const { tonic, mode, voices, style, removeMusic, natural, id } = msg;
       const key = removeMusic ? 'iso' : 'src';
       const x = st[key];
-      if (!st.marks[key]) st.marks[key] = DSP.pitchMarks(x, st.fs, st.pitch, st.hop);
+      if (!st.marks[key]) st.marks[key] = DSP.pitchMarks(x, st.fs, DSP.smoothPitch(st.pitch), st.hop);
       if (!st.env[key]) st.env[key] = DSP.frameEnvelope(x, st.fs, st.pitch, st.hop);
       const detunes = [0.08, -0.07, 0.1, -0.09, 0.06], delays = [16, 24, 20, 28, 12];
       const out = voices.map((v, i) => {

@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Harmony Helper · หาเสียงคอรัส</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B6%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <header class="top">
@@ -65,11 +65,13 @@
           <button data-preset="both" class="on">ทั้งคู่</button>
           <button data-preset="harm">คอรัส</button>
           <button data-preset="lead">หลัก</button>
+          <button data-preset="vocal" id="presetVocal" hidden>เสียงร้อง</button>
         </div>
       </div>
       <div class="actions">
         <button id="dlHarm" class="small">⬇︎ คอรัส WAV</button>
         <button id="dlMix" class="small">⬇︎ เสียงรวม WAV</button>
+        <button id="dlVocal" class="small wide" hidden>⬇︎ เสียงร้องที่แยกแล้ว (ไม่มีดนตรี) WAV</button>
       </div>
 
       <details class="more">
@@ -97,7 +99,7 @@
   </main>
   <footer class="foot">iPhone ไม่มีเสียง? ลองปิดโหมดเงียบแล้วกดเล่นใหม่</footer>
 
-  <script src="dsp.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="dsp.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

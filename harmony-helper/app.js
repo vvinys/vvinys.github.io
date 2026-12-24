@@ -9,8 +9,8 @@
 
   let ctx = null, lead = null, analysis = null, harm = [], playing = null, renderId = 0, cursor = 0;
   let style = 'voice', impulse = null, nodes = null;
-  const worker = new Worker('worker.js?v=3');
-  let sepWorker = null, full = null, sel = { a: 0, b: 0 }, srcKind = 'file', selPlay = null;
+  const worker = new Worker('worker.js?v=4');
+  let sepWorker = null, vocalBuf = null, vocalOnly = false, full = null, sel = { a: 0, b: 0 }, srcKind = 'file', selPlay = null;
 
   function audioCtx() {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -111,7 +111,7 @@
     for (let c = 0; c < nCh; c++) { const d = buf.getChannelData(c), o = full.getChannelData(c), g = 0.9 / peak; for (let i = 0; i < d.length; i++) o[i] = d[i] * g; }
     srcKind = kind;
     stopSel();
-    harm = []; analysis = null; renderId++; cursor = 0; lead = null;
+    harm = []; analysis = null; renderId++; cursor = 0; lead = null; setVocal(null);
     enable('cardPlay', false); enable('cardSettings', false);
     $('rollEmpty').style.display = 'grid';
     const dur = full.duration;
@@ -216,7 +216,7 @@
     if (!full) return;
     stopSel(); stop();
     lead = sliceSel();
-    harm = []; analysis = null; renderId++; cursor = 0;
+    harm = []; analysis = null; renderId++; cursor = 0; setVocal(null);
     enable('cardPlay', false); enable('cardSettings', false);
     $('rollEmpty').style.display = 'grid';
     $('btnStart').disabled = true;
@@ -254,6 +254,9 @@
         const n = chans[0].length;
         const fit = (v) => { const o = new Float32Array(n); o.set(v.subarray(0, n)); return o; };
         vocal = [fit(vl), fit(vr)];
+        const vb = ctx.createBuffer(2, n, fs);
+        vb.getChannelData(0).set(vocal[0]); vb.getChannelData(1).set(vocal[1]);
+        setVocal(vb);
         analyze([vocal[0].slice(), vocal[1].slice()], fs, true);
       } else if (m.type === 'error') {
         fallback(chans, fs, m.text);
@@ -263,6 +266,11 @@
     sepWorker.postMessage({ type: 'separate', id: myId, left: L, right: R }, [L.buffer, R.buffer]);
   }
   let vocal = null;
+  function setVocal(buf) {
+    vocalBuf = buf;
+    $('presetVocal').hidden = !buf; $('dlVocal').hidden = !buf;
+    if (!buf && vocalOnly) { vocalOnly = false; $('volLead').value = 1; $('volHarm').value = 1; markPreset(); }
+  }
   function fallback(chans, fs, why) {
     sepId++;
     if (sepWorker) { sepWorker.terminate(); sepWorker = null; }
@@ -354,15 +362,21 @@
   const gLead = () => +$('volLead').value, gHarm = () => +$('volHarm').value, gVerb = () => +$('volVerb').value;
   /** Build lead + harmony graph on any (Offline)AudioContext. */
   function buildGraph(c, withLead, offset) {
-    const gL = c.createGain(), gH = c.createGain(), wet = c.createGain(), conv = c.createConvolver();
-    gL.gain.value = withLead ? gLead() : 0; gH.gain.value = gHarm(); wet.gain.value = gVerb() * 0.9;
+    const gL = c.createGain(), gH = c.createGain(), gV = c.createGain(), wet = c.createGain(), conv = c.createConvolver();
+    gL.gain.value = withLead && !vocalOnly ? gLead() : 0; gH.gain.value = vocalOnly ? 0 : gHarm(); gV.gain.value = vocalOnly ? 1 : 0;
+    wet.gain.value = gVerb() * 0.9;
     conv.buffer = c === ctx ? (impulse || (impulse = makeImpulse(c))) : makeImpulse(c);
-    gL.connect(c.destination); gH.connect(c.destination); gH.connect(conv); conv.connect(wet); wet.connect(c.destination);
+    // soften the harmony so it sits behind the lead: trim lows and a touch of the highs
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 130;
+    const sh = c.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 5500; sh.gain.value = -4;
+    gH.connect(hp); hp.connect(sh);
+    gL.connect(c.destination); gV.connect(c.destination); sh.connect(c.destination); sh.connect(conv); conv.connect(wet); wet.connect(c.destination);
     const sources = [];
     const mk = (buf, g) => { const s = c.createBufferSource(); s.buffer = buf; s.connect(g); sources.push(s); };
     mk(lead, gL);
     harm.forEach((h) => mk(h.buffer, gH));
-    return { gL, gH, wet, sources };
+    if (vocalBuf) mk(vocalBuf, gV);
+    return { gL, gH, gV, wet, sources };
   }
 
   function play(offset) {
@@ -397,18 +411,24 @@
     if (playing) { stop(); return; }
     play(cursor >= lead.duration - 0.05 ? 0 : cursor);
   });
-  function applyGains() { if (nodes) { nodes.gL.gain.value = gLead(); nodes.gH.gain.value = gHarm(); nodes.wet.gain.value = gVerb() * 0.9; } markPreset(); }
-  ['volLead', 'volHarm', 'volVerb'].forEach((id) => $(id).addEventListener('input', applyGains));
+  function applyGains() {
+    if (nodes) {
+      nodes.gL.gain.value = vocalOnly ? 0 : gLead(); nodes.gH.gain.value = vocalOnly ? 0 : gHarm();
+      nodes.gV.gain.value = vocalOnly ? 1 : 0; nodes.wet.gain.value = gVerb() * 0.9;
+    }
+    markPreset();
+  }
+  ['volLead', 'volHarm', 'volVerb'].forEach((id) => $(id).addEventListener('input', () => { if (id !== 'volVerb') vocalOnly = false; applyGains(); }));
   $('presets').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     const p = b.dataset.preset;
-    $('volLead').value = p === 'harm' ? 0 : 1;
-    $('volHarm').value = p === 'lead' ? 0 : 1;
+    vocalOnly = p === 'vocal';
+    if (!vocalOnly) { $('volLead').value = p === 'harm' ? 0 : 1; $('volHarm').value = p === 'lead' ? 0 : 1; }
     applyGains();
     if (!playing) play(cursor >= lead.duration - 0.05 ? 0 : cursor);
   }));
   function markPreset() {
     const l = gLead(), h = gHarm();
-    const p = l > 0 && h > 0 ? 'both' : l === 0 && h > 0 ? 'harm' : h === 0 && l > 0 ? 'lead' : '';
+    const p = vocalOnly ? 'vocal' : l > 0 && h > 0 ? 'both' : l === 0 && h > 0 ? 'harm' : h === 0 && l > 0 ? 'lead' : '';
     $('presets').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.preset === p));
   }
 
@@ -502,7 +522,10 @@
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const fs = lead.sampleRate, len = lead.length + Math.floor(fs * 1.5);
     const oc = new OAC(2, len, fs);
+    const keepV = vocalOnly; vocalOnly = false;
     const gr = buildGraph(oc, withLead);
+    vocalOnly = keepV;
+    if (!withLead) gr.gL.gain.value = 0;
     gr.sources.forEach((s) => s.start(0));
     status('กำลังทำไฟล์…');
     const out = await new Promise((res, rej) => {
@@ -522,4 +545,11 @@
   const keyStr = () => DSP.pcName(+$('selTonic').value, flats()) + ($('selMode').value === 'minor' ? 'm' : '');
   $('dlHarm').addEventListener('click', () => exportWav(false, `chorus-${keyStr()}.wav`));
   $('dlMix').addEventListener('click', () => exportWav(true, `mix-${keyStr()}.wav`));
+  $('dlVocal').addEventListener('click', () => {
+    if (!vocalBuf) return;
+    const blob = new Blob([DSP.encodeWav([vocalBuf.getChannelData(0), vocalBuf.getChannelData(1)], vocalBuf.sampleRate)], { type: 'audio/wav' });
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = 'vocal-only.wav'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  });
 })();
