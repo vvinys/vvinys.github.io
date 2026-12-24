@@ -46,7 +46,7 @@ select { background: var(--field); border: 1px solid var(--line); border-radius:
 .chip.on { background: #33376a; border-color: var(--accent); }
 
 /* player */
-.roll-wrap { position: relative; overflow-x: auto; border-radius: 12px; background: #11132a; border: 1px solid var(--line); -webkit-overflow-scrolling: touch; height: 172px; }
+.roll-wrap { position: relative; overflow-x: auto; border-radius: 12px; background: #11132a; border: 1px solid var(--line); -webkit-overflow-scrolling: touch; overflow-y: hidden; }
 #roll { display: block; height: 170px; }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 10px; }
 .transport { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
