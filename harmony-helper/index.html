@@ -8,90 +8,86 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Harmony Helper · หาเสียงคอรัส</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B6%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <header class="top">
     <h1>🎶 Harmony Helper</h1>
-    <p class="sub">ใส่เสียงร้องท่อนหลัก แล้วได้เสียงคอรัสไว้ฟังและร้องตาม · ทำงานในเครื่องทั้งหมด ไม่อัปโหลดไปไหน</p>
+    <span class="sub">หาเสียงคอรัสจากเสียงร้อง · ทำในเครื่อง ไม่อัปโหลด</span>
   </header>
 
   <main>
-    <!-- Step 1 -->
-    <section class="card" id="step-input">
-      <h2><span class="num">1</span> ใส่เสียงร้องท่อนหลัก</h2>
-      <div class="row center">
-        <button id="btnRecord" class="rec" aria-label="อัดเสียง"><span class="dot"></span></button>
-        <div class="rec-info">
-          <div id="recLabel" class="rec-label">แตะเพื่ออัดเสียง</div>
-          <div id="recTime" class="mono muted">0:00</div>
+    <!-- input -->
+    <section class="card" id="cardInput">
+      <div class="inrow">
+        <button id="btnRecord" class="pill rec"><span class="dot"></span><span id="recLabel">อัดเสียง</span></button>
+        <label class="pill file">
+          <input type="file" id="fileInput" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.mp4,.mov,.caf">
+          <span>📁 ไฟล์เพลง / คลิป</span>
+        </label>
+      </div>
+      <div id="inputStatus" class="status">อัดเสียงร้องท่อนหลัก หรือเลือกไฟล์เสียง/คลิปวิดีโอ (ยาวสุด 3 นาที)</div>
+    </section>
+
+    <!-- settings -->
+    <section class="card off" id="cardSettings">
+      <div class="keyrow">
+        <select id="selTonic" aria-label="คีย์เพลง"></select>
+        <select id="selMode" aria-label="สเกล">
+          <option value="major">Major</option>
+          <option value="minor">Minor</option>
+        </select>
+        <span id="keyGuess" class="keyguess"></span>
+      </div>
+      <div class="chips" id="voices" role="group" aria-label="เสียงคอรัส"></div>
+    </section>
+
+    <!-- player -->
+    <section class="card off" id="cardPlay">
+      <div class="roll-wrap" id="rollWrap">
+        <canvas id="roll"></canvas>
+        <div class="empty" id="rollEmpty">โน้ตเสียงหลักและเสียงคอรัสจะขึ้นตรงนี้</div>
+      </div>
+      <div class="transport">
+        <button id="btnPlay" class="play" aria-label="เล่น">▶</button>
+        <span class="time mono"><span id="tCur">0:00</span>/<span id="tDur">0:00</span></span>
+        <div class="seg" id="presets">
+          <button data-preset="both" class="on">ทั้งคู่</button>
+          <button data-preset="harm">คอรัส</button>
+          <button data-preset="lead">หลัก</button>
         </div>
       </div>
-      <div class="or"><span>หรือ</span></div>
-      <label class="file">
-        <input type="file" id="fileInput" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.mp4,.caf">
-        <span>📁 เลือกไฟล์เสียง</span>
-      </label>
-      <p class="tip">เคล็ดลับ: ร้องเสียงเดียวชัด ๆ ไม่มีเสียงกีตาร์ดังทับ จะจับโน้ตได้แม่นที่สุด (ยาวสุด 3 นาที)</p>
-      <div id="inputStatus" class="status"></div>
-    </section>
-
-    <!-- Step 2 -->
-    <section class="card disabled" id="step-settings">
-      <h2><span class="num">2</span> เลือกคีย์และเสียงคอรัส</h2>
-      <div class="grid2">
-        <label>คีย์เพลง
-          <select id="selTonic"></select>
-        </label>
-        <label>สเกล
-          <select id="selMode">
-            <option value="major">Major (เมเจอร์)</option>
-            <option value="minor">Minor (ไมเนอร์)</option>
-          </select>
-        </label>
-      </div>
-      <div id="keyGuess" class="keyguess"></div>
-      <div class="voices" id="voices"></div>
-      <button id="btnRender" class="primary">✨ สร้างเสียงคอรัส</button>
-      <div id="renderStatus" class="status"></div>
-    </section>
-
-    <!-- Step 3 -->
-    <section class="card disabled" id="step-play">
-      <h2><span class="num">3</span> ฟังและร้องตาม</h2>
-      <div class="roll-wrap" id="rollWrap"><canvas id="roll"></canvas></div>
-      <div class="legend" id="legend"></div>
-
-      <div class="transport">
-        <button id="btnPlay" class="primary round" aria-label="เล่น">▶</button>
-        <div class="time mono"><span id="tCur">0:00</span> / <span id="tDur">0:00</span></div>
-        <label class="chk"><input type="checkbox" id="chkLoop"> เล่นวน</label>
-      </div>
-      <div class="presets">
-        <button data-preset="both" class="chip active">ฟังพร้อมกัน</button>
-        <button data-preset="harm" class="chip">คอรัสอย่างเดียว</button>
-        <button data-preset="lead" class="chip">เสียงหลักอย่างเดียว</button>
-      </div>
-      <div class="mix">
-        <label>เสียงหลัก <input type="range" id="volLead" min="0" max="1.5" step="0.01" value="1"></label>
-        <label>เสียงคอรัส <input type="range" id="volHarm" min="0" max="1.5" step="0.01" value="1"></label>
+      <div class="actions">
+        <button id="dlHarm" class="small">⬇︎ คอรัส WAV</button>
+        <button id="dlMix" class="small">⬇︎ เสียงรวม WAV</button>
       </div>
 
-      <h3>โน้ตที่ต้องร้อง</h3>
-      <div id="noteList" class="notelist"></div>
-
-      <div class="downloads">
-        <button id="dlHarm">⬇︎ โหลดเสียงคอรัส (WAV)</button>
-        <button id="dlMix">⬇︎ โหลดเสียงรวม (WAV)</button>
-      </div>
+      <details class="more">
+        <summary>⚙︎ ปรับเสียง</summary>
+        <div class="opts">
+          <label class="toggle"><input type="checkbox" id="optMusic"> <span>ตัดเสียงดนตรีออกก่อนแปลง<small id="musicNote">ใช้เมื่อมีกีตาร์หรือเพลงปนอยู่</small></span></label>
+          <div class="optrow"><span>แบบเสียงคอรัส</span>
+            <div class="seg" id="styleSeg">
+              <button data-style="voice" class="on">เสียงเรา</button>
+              <button data-style="guide">เสียงนำโน้ต</button>
+            </div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="optNatural" checked> <span>ทำให้ฟังเป็นธรรมชาติ<small>เหลื่อมจังหวะและเพี้ยนนิดๆ เหมือนคนร้องจริง</small></span></label>
+          <label class="slider">เสียงก้อง <input type="range" id="volVerb" min="0" max="1" step="0.01" value="0.3"></label>
+          <label class="slider">เสียงหลัก <input type="range" id="volLead" min="0" max="1.5" step="0.01" value="1"></label>
+          <label class="slider">เสียงคอรัส <input type="range" id="volHarm" min="0" max="1.5" step="0.01" value="1"></label>
+          <label class="toggle"><input type="checkbox" id="chkLoop"> <span>เล่นวน</span></label>
+        </div>
+      </details>
+      <details class="more">
+        <summary>🎼 โน้ตที่ต้องร้อง</summary>
+        <div id="noteList" class="notelist"></div>
+      </details>
     </section>
   </main>
+  <footer class="foot">iPhone ไม่มีเสียง? ลองปิดโหมดเงียบแล้วกดเล่นใหม่</footer>
 
-  <footer class="foot muted">
-    ถ้าบน iPhone ไม่มีเสียง ลองปิดโหมดเงียบ (สวิตช์ข้างเครื่อง) แล้วกดเล่นอีกครั้ง
-  </footer>
-
-  <script src="dsp.js"></script>
-  <script src="app.js"></script>
+  <script src="dsp.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
